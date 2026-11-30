@@ -28,7 +28,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
+import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -69,9 +71,13 @@ class MavenBuildSystem implements BuildSystem {
 	 * @param publisher
 	 */
 	MavenBuildSystem(ProjectFiles fileSystem, MetadataCache cache) {
+		this(fileSystem, cache, System.getenv());
+	}
+
+	MavenBuildSystem(ProjectFiles fileSystem, MetadataCache cache, Map<String, String> env) {
 
 		this.fileSystem = fileSystem;
-		this.mavenExecutable = detectMavenExecutable();
+		this.mavenExecutable = detectMavenExecutable(fileSystem.getProjectRoot(), env);
 
 		this.cache = cache;
 
@@ -281,6 +287,11 @@ class MavenBuildSystem implements BuildSystem {
 	private void executeOrThrow(InvocationRequest request, String description, String userMessage,
 			java.util.function.Consumer<String> liveHandler) {
 
+		if (mavenExecutable == null) {
+			throw new BuildSystemException("No Maven Wrapper (mvnw) found in " + fileSystem.getProjectRoot().toAbsolutePath()
+				+ " or its parent directories, and no Maven installation found via MAVEN_HOME or PATH.");
+		}
+
 		request.setOffline(offline);
 
 		var output = new ArrayList<String>();
@@ -332,7 +343,11 @@ class MavenBuildSystem implements BuildSystem {
 		return new BuildSystemException(userMessage + " See " + cache.resolveInternal("error") + " for details.");
 	}
 
-	private Path detectMavenExecutable() {
+	static Path detectMavenExecutable(Path projectRoot, Map<String, String> env) {
+
+		// Environment variable names are case-insensitive on Windows (e.g. "Path")
+		var environment = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+		environment.putAll(env);
 
 		String property = null; // configuration.getMavenExecutable();
 
@@ -340,16 +355,46 @@ class MavenBuildSystem implements BuildSystem {
 			return Path.of(property);
 		}
 
-		Path mvnw = findMavenWrapperIn(fileSystem.getProjectRoot());
+		Path mvnw = findMavenWrapperIn(projectRoot);
 
 		if (mvnw != null) {
 			return mvnw;
 		}
 
+		var mavenHome = environment.get("MAVEN_HOME");
+
+		if (mavenHome != null) {
+			var candidate = findMavenIn(Path.of(mavenHome, "bin"));
+
+			if (candidate != null) {
+				return candidate;
+			}
+		}
+
+		var path = environment.get("PATH");
+
+		if (path != null) {
+			for (var dir : path.split(File.pathSeparator)) {
+				var candidate = findMavenIn(Path.of(dir));
+
+				if (candidate != null) {
+					return candidate;
+				}
+			}
+		}
+
 		return null;
 	}
 
-	private Path findMavenWrapperIn(Path path) {
+	private static Path findMavenIn(Path directory) {
+		var name = System.getProperty("os.name").toLowerCase().contains("win") ?
+				"mvn.cmd" : "mvn";
+		var candidate = directory.resolve(name);
+
+		return Files.isRegularFile(candidate) ? candidate : null;
+	}
+
+	private static Path findMavenWrapperIn(Path path) {
 
 		Path mvnw = path.resolve("mvnw");
 
