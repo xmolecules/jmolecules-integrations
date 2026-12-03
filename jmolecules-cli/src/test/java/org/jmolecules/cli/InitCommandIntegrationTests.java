@@ -83,6 +83,25 @@ class InitCommandIntegrationTests {
 	}
 
 	@Test
+	void failsWithClearMessageWithoutPom() throws Exception {
+
+		Files.delete(workspace.resolve("pom.xml"));
+
+		var commandLine = CliApplication.createCommandLine(workspace.toString());
+
+		var stderr = new ByteArrayOutputStream();
+		commandLine.setErr(new PrintWriter(stderr, true, StandardCharsets.UTF_8));
+
+		var exitCode = commandLine.execute("init", "--force", "--version", "2025.0.2");
+
+		assertThat(exitCode).as("`jm init` exit code without pom.xml").isNotZero();
+
+		var stderrText = stderr.toString(StandardCharsets.UTF_8);
+		assertThat(stderrText).contains("No pom.xml found in", "jm currently only supports Maven projects.");
+		assertThat(stderrText).as("no stack trace dumped").doesNotContain("\tat ");
+	}
+
+	@Test
 	void abortsWhenDependencyResolutionFails() throws Exception {
 
 		Files.writeString(workspace.resolve("pom.xml"), """

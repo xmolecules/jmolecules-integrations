@@ -15,6 +15,7 @@
  */
 package org.jmolecules.cli.core;
 
+import java.lang.reflect.Proxy;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -59,11 +60,31 @@ public interface BuildSystem {
 	 */
 	boolean hasManagedDependencyIn(String groupId);
 
+	/**
+	 * Returns the {@link BuildSystem} for the given workspace. If no {@code pom.xml} is present, the returned instance
+	 * fails every operation with a {@link BuildSystemException} so that commands not needing a build system keep working
+	 * and the others report a clear message.
+	 */
 	public static BuildSystem of(ProjectFiles workspace, MetadataCache cache) {
 
 		var path = workspace.resolve("pom.xml");
 
-		return Files.exists(path) ? new MavenBuildSystem(workspace, cache) : null;
+		if (Files.exists(path)) {
+			return new MavenBuildSystem(workspace, cache);
+		}
+
+		var message = "No pom.xml found in %s. jm currently only supports Maven projects."
+				.formatted(path.toAbsolutePath().normalize().getParent());
+
+		return (BuildSystem) Proxy.newProxyInstance(BuildSystem.class.getClassLoader(),
+				new Class<?>[] { BuildSystem.class }, (proxy, method, args) -> {
+
+					if (method.getDeclaringClass() == Object.class) {
+						return method.invoke(message, args);
+					}
+
+					throw new BuildSystemException(message);
+				});
 	}
 
 	interface ScriptOperations {
